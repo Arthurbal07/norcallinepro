@@ -2148,4 +2148,87 @@
                 s.el.style.display = hide || narrow ? 'none' : '';
                 if (hide) { s.was = null; return; }
                 var at = x.toFixed(1) + ' ' + y.toFixed(1) + ' ' + width + ' ' + narrow;
-                if (at ==
+                if (at === s.was) return;
+                s.was = at;
+                s.dot.setAttribute('cx', x); s.dot.setAttribute('cy', y);
+                if (narrow) { s.line.style.display = 'none'; return; }
+                var w = s.w || (s.w = s.el.offsetWidth), h = s.h || (s.h = s.el.offsetHeight), k = Math.min(1, width / 1200);
+                var lx = Math.max(8, Math.min(width - w - 8, x + s.off[0] * k - w / 2));
+                var ly = Math.max(8, Math.min(height - h - 8, y + s.off[1] * k - h / 2));
+                s.el.style.transform = 'translate(' + lx + 'px,' + ly + 'px)';
+                s.line.setAttribute('x1', x); s.line.setAttribute('y1', y);
+                s.line.setAttribute('x2', lx + w / 2); s.line.setAttribute('y2', ly + h / 2);
+            });
+        }
+
+        var playBtn = document.getElementById('lotPlay');
+        var playing = !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+        function playLabel() { playBtn.textContent = playing ? 'Pause' : 'Play'; }
+        playLabel();
+        playBtn.addEventListener('click', function () { playing = !playing; playLabel(); });
+
+        var clock = new THREE.Clock(), time = 0, visible = true;
+        // run the first few seconds up front so the scene opens with work already under way
+        while (time < 3.4) { time += 1 / 30; animate(time, 1 / 30); }
+        if ('IntersectionObserver' in window)
+            new IntersectionObserver(function (es) { visible = es[0].isIntersecting; }).observe(stage);
+        function update(dt) {
+            var step = playing ? dt : 0;
+            time += step;
+            animate(time, step);
+            var k = 1 - Math.pow(0.002, dt);
+            view.yaw += (goal.yaw - view.yaw) * k;
+            view.pitch += (goal.pitch - view.pitch) * k;
+            view.zoom += (goal.zoom - view.zoom) * k;
+            view.target.lerp(goal.target, k);
+            place(view.yaw, view.pitch, fit * view.zoom, view.target);
+            labels();
+        }
+        function lighten() {
+            light = true;
+            scene.traverse(function (o) {
+                if (o.isMesh && !o.isInstancedMesh && !o.userData.still) o.castShadow = false;
+            });
+            renderer.shadowMap.autoUpdate = false;
+            renderer.shadowMap.needsUpdate = true;
+        }
+        renderer.domElement.addEventListener('webglcontextrestored', function () { if (light) renderer.shadowMap.needsUpdate = true; });
+        // if this device cannot keep up, draw fewer pixels, then stop redrawing shadows
+        var slowTime = 0, drawn = 0;
+        function pace(real) {
+            if (real > 0.25) return; // the tab was in the background
+            slowTime += real;
+            if (++drawn < 90) return;
+            if (slowTime / drawn > 0.022) {
+                if (!light) lighten();
+                else if (sharpness > 1) {
+                    sharpness = Math.max(1, sharpness * 0.8);
+                    renderer.setPixelRatio(sharpness);
+                    renderer.setSize(width, height);
+                }
+            }
+            slowTime = drawn = 0;
+        }
+        function frame() {
+            requestAnimationFrame(frame);
+            var real = clock.getDelta(), dt = Math.min(real, 0.05);
+            if (!visible || stage.parentNode.style.visibility === 'hidden') return;
+            update(dt);
+            renderer.render(scene, camera);
+            pace(real);
+        }
+        window.addEventListener('resize', resize);
+        resize();
+        // draw once while still hidden, so the first appearance during scrolling does not hitch
+        update(0);
+        if (small) lighten();
+        if (renderer.compileAsync) await renderer.compileAsync(scene, camera);
+        renderer.render(scene, camera);
+        document.getElementById('lotLoading').hidden = true;
+        stage.classList.add('ready');
+        frame();
+    }
+})();
+    </script>
+</body>
+</html>
