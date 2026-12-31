@@ -507,8 +507,6 @@
             .lot-hint { display: none; }
             .lot-card img { max-height: 28vh; }
             /* the description folds away to make room for the jobsite */
-            .pinned .lead { overflow: hidden; max-height: calc(16rem * (1 - var(--e, 0))); opacity: calc(1 - var(--e, 0) * 2.4);
-                margin-bottom: calc(1.25rem * (1 - var(--e, 0))); }
             .lot-card { position: fixed; z-index: 900; left: 8px; right: 8px; bottom: 8px; margin: 0 auto; max-height: 74vh;
                 overflow: auto; text-align: center; }
         }
@@ -792,32 +790,42 @@
     function clamp(v) { return Math.max(0, Math.min(1, v)); }
     function ease(v) { v = clamp(v); return v * v * (3 - 2 * v); }
 
+    var spot = null, lead = hero.querySelector('.lead'), actions = hero.querySelector('.actions');
+    function layout() {
+        var card = document.getElementById('lotCard');
+        if (card && !card.hidden && !stacked.matches) return; // the headline is hidden behind an open card
+        spot = {
+            dy: stacked.matches ? Math.max(0, (pin.clientHeight - copy.offsetHeight) / 2 - copy.offsetTop) : 0,
+            fold: stacked.matches ? lead.offsetHeight + parseFloat(getComputedStyle(lead).marginBottom) : 0,
+            x: Array.prototype.map.call(parts, function (el) {
+                return stacked.matches ? 0 : pin.clientWidth / 2 - (copy.offsetLeft + el.offsetLeft + el.offsetWidth / 2);
+            })
+        };
+    }
     function measure() {
         var room = hero.offsetHeight - pin.offsetHeight;
         return room > 0 ? clamp((70 - hero.getBoundingClientRect().top) / room) : 1;
     }
     function draw(p) {
         var e = ease((p - 0.04) / 0.7), rest = 1 - e;
-        hero.style.setProperty('--e', e.toFixed(4));
+        if (!spot) layout();
+        if (!spot) return;
         videoBox.style.opacity = 1 - e;
         // each line starts in the middle of the screen and glides to its place
-        var card = document.getElementById('lotCard');
-        var open = card && !card.hidden;
-        var dy = stacked.matches ? Math.max(0, (pin.clientHeight - copy.offsetHeight) / 2 - copy.offsetTop) : 0;
-        copy.style.transform = 'translateY(' + (dy * rest) + 'px)';
-        if (!open || stacked.matches) Array.prototype.forEach.call(parts, function (el) {
-            var x = 0;
-            if (!stacked.matches) x = pin.clientWidth / 2 - (copy.offsetLeft + el.offsetLeft + el.offsetWidth / 2);
-            el.style.transform = 'translateX(' + (x * rest) + 'px)';
+        var up = -spot.fold * e; // on phones the description fades and what is below slides up over it
+        copy.style.transform = 'translate3d(0,' + (spot.dy * rest) + 'px,0)';
+        Array.prototype.forEach.call(parts, function (el, n) {
+            el.style.transform = 'translate3d(' + (spot.x[n] * rest) + 'px,' + (el === actions ? up : 0) + 'px,0)';
         });
+        lead.style.opacity = stacked.matches ? Math.max(0, 1 - e * 2.4) : '';
         var seen = ease((p - 0.18) / 0.56);
         wrap.style.opacity = seen;
         wrap.style.visibility = seen < 0.01 ? 'hidden' : 'visible';
         wrap.style.pointerEvents = seen > 0.6 ? '' : 'none';
-        wrap.style.transform = 'translate(' + (stacked.matches ? 0 : (1 - seen) * 90) + 'px,' + (stacked.matches ? (1 - seen) * 60 : 0) + 'px)';
+        wrap.style.transform = 'translate3d(' + (stacked.matches ? 0 : (1 - seen) * 90) + 'px,' + (stacked.matches ? (1 - seen) * 60 + up : 0) + 'px,0)';
         cue.style.opacity = clamp(1 - p * 8);
         if (video) {
-            if (e > 0.99) video.pause();
+            if (e > 0.92) video.pause();
             else if (video.paused) { var pr = video.play(); if (pr && pr.catch) pr.catch(function () {}); }
         }
     }
@@ -844,13 +852,13 @@
     function setup() {
         hero.classList.toggle('pinned', !still.matches);
         if (still.matches) {
-            [videoBox, wrap, copy, cue].concat(Array.prototype.slice.call(parts)).forEach(function (el) { el.removeAttribute('style'); });
-            hero.style.removeProperty('--e');
+            [videoBox, wrap, copy, cue, lead].concat(Array.prototype.slice.call(parts)).forEach(function (el) { el.removeAttribute('style'); });
             return;
         }
-        shown = -1;
+        layout();
         target = measure();
-        tick();
+        shown = target;
+        draw(shown);
     }
     window.addEventListener('scroll', onScroll, { passive: true });
     window.addEventListener('resize', setup);
@@ -878,7 +886,7 @@
         import(THREE_URL).then(function (T) {
             // let the "loading" message paint before the scene is built
             setTimeout(function () {
-                try { build(T); } catch (e) { console.error(e); fail(); }
+                build(T).catch(function (e) { console.error(e); fail(); });
             }, 30);
         }).catch(function (e) { console.error(e); fail(); });
     }
@@ -889,11 +897,14 @@
         io.observe(stage);
     } else start();
 
-    function build(THREE) {
+    function breathe() { return new Promise(function (done) { setTimeout(done, 0); }); }
+
+    async function build(THREE) {
         var V = THREE.Vector3;
         var small = Math.min(screen.width, screen.height) < 700;
         var renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'high-performance' });
         var sharpness = Math.min(window.devicePixelRatio || 1, 1.5);
+        var light = false;
         renderer.setPixelRatio(sharpness);
         renderer.shadowMap.enabled = true;
         renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -935,7 +946,7 @@
         var sun = new THREE.DirectionalLight(0xffe9c4, 3.1);
         sun.position.set(17, 24, 13);
         sun.castShadow = true;
-        sun.shadow.mapSize.set(small ? 1024 : 2048, small ? 1024 : 2048);
+        sun.shadow.mapSize.set(2048, 2048);
         var sc = sun.shadow.camera;
         sc.left = -24; sc.right = 24; sc.top = 20; sc.bottom = -20; sc.near = 5; sc.far = 70;
         sun.shadow.bias = -0.00025;
@@ -943,6 +954,7 @@
         sun.shadow.radius = 3;
         scene.add(sun);
 
+        await breathe();
         /* ---------- textures ---------- */
         function canvas(w, h) {
             var c = document.createElement('canvas');
@@ -1050,6 +1062,7 @@
             grains(g, w, h, ['#aaa69c', '#d6d2c8', '#96928a'], 1800, 0.6, 1.6);
         }, { bump: 1.2 });
 
+        await breathe();
         /* ---------- shapes ---------- */
         var mats = {};
         function mat(color, rough, metal) {
@@ -1146,6 +1159,7 @@
             return o;
         }
 
+        await breathe();
         /* ---------- the slab (cut-away ground) ---------- */
         var W = 32, D = 22;
         function layer(h, y, side, top) {
@@ -1178,6 +1192,7 @@
             depthWrite: false, opacity: 0.45, toneMapped: false }), -0.8, -3.1, -0.6);
         drop.receiveShadow = false;
 
+        await breathe();
         /* ---------- landscaping ---------- */
         var mulch = surface(512, 128, function (g, w, h) {
             g.fillStyle = '#4a3424'; g.fillRect(0, 0, w, h);
@@ -1256,6 +1271,7 @@
         rbox(1.1, 0.16, 0.42, 0.06, mat(0x3c4046, 0.4, 0.6), -3.55, 6.2, -9.6);
         box(0.6, 0.03, 0.3, mat(0xfff4d0, 0.3), -3.35, 6.11, -9.6);
 
+        await breathe();
         /* ---------- painted markings ---------- */
         var paintTex = canvasTex(64, 512, function (g, w, h) {
             g.fillStyle = '#f2f1ea'; g.fillRect(0, 0, w, h);
@@ -1348,6 +1364,7 @@
         [[7.4, 2.4], [7.4, 5], [7.4, 8.8], [9.8, 9.6], [12.4, 9.6], [14.8, 8.8], [14.8, 6], [14.8, 3],
          [-2.4, 10.4], [0.4, 10.4], [3.2, 10.4], [6, 10.4], [-2.3, -0.7], [0.2, -0.7]].forEach(function (c) { cone(c[0], c[1]); });
 
+        await breathe();
         /* ---------- the branded truck and trailer ---------- */
         function logo(g, x, y, s) {
             g.save();
@@ -1467,6 +1484,7 @@
         rbox(2.3, 0.1, 0.42, 0.04, chrome, 1.14, 0.98, 1.14, trailer);
         contact(7.6, 3.2, 3.9, -6.6);
 
+        await breathe();
         /* ---------- seal coat tank trailer ---------- */
         var tank = group(2.6, 0, -2.4);
         box(3.7, 0.14, 1.5, black, 0, 0.62, 0, tank);
@@ -1563,9 +1581,43 @@
                 g.setAttribute('position', new THREE.Float32BufferAttribute(b.position, 3));
                 g.setAttribute('normal', new THREE.Float32BufferAttribute(b.normal, 3));
                 g.setAttribute('uv', new THREE.Float32BufferAttribute(b.uv, 2));
-                mesh(g, b.material).castShadow = b.cast;
+                var welded = mesh(g, b.material);
+                welded.castShadow = b.cast;
+                welded.userData.still = true;
             });
         })();
+        await breathe();
+        // same idea inside a moving part: everything bolted to it becomes one piece per material
+        function weld(part) {
+            var sets = {};
+            part.children.slice().forEach(function (o) {
+                if (!o.isMesh || o.isInstancedMesh || o.children.length || o.material.transparent || Array.isArray(o.material)) return;
+                var key = o.material.uuid + o.castShadow;
+                (sets[key] || (sets[key] = [])).push(o);
+            });
+            Object.keys(sets).forEach(function (key) {
+                var list = sets[key];
+                if (list.length < 2) return;
+                var data = { position: [], normal: [], uv: [] };
+                list.forEach(function (o) {
+                    o.updateMatrix();
+                    var g = o.geometry.index ? o.geometry.toNonIndexed() : o.geometry.clone();
+                    g.applyMatrix4(o.matrix);
+                    Object.keys(data).forEach(function (n) {
+                        var a = g.attributes[n].array;
+                        for (var i = 0; i < a.length; i++) data[n].push(a[i]);
+                    });
+                    g.dispose();
+                });
+                var out = new THREE.BufferGeometry();
+                out.setAttribute('position', new THREE.Float32BufferAttribute(data.position, 3));
+                out.setAttribute('normal', new THREE.Float32BufferAttribute(data.normal, 3));
+                out.setAttribute('uv', new THREE.Float32BufferAttribute(data.uv, 2));
+                mesh(out, list[0].material, 0, 0, 0, part).castShadow = list[0].castShadow;
+                list.forEach(function (o) { part.remove(o); o.geometry.dispose(); });
+            });
+        }
+
         /* ---------- people ---------- */
         var shirtBack = canvasTex(512, 256, function (g) {
             g.textAlign = 'center';
@@ -1666,6 +1718,7 @@
                 return l;
             });
             p.shadow = contact(0.95, 0.95, 0, 0);
+            [hips, chest, head, p.legs[0].foot, p.legs[1].foot].forEach(weld);
             people.push(p);
             return p;
         }
@@ -1766,6 +1819,7 @@
                 g.add(s);
                 spray.push(s);
             }
+            [g].concat(wheels, wheels.map(function (w) { return w.spin; })).forEach(weld);
             g.scale.setScalar(1.35);
             return { g: g, wheels: wheels, spray: spray, grips: [new V(-0.45, 1.13, 1.05), new V(0.45, 1.13, 1.05)] };
         }
@@ -1788,8 +1842,10 @@
             return { x: x0 + (x1 - x0) * e, z: z0 + dzdk * k, heading: h };
         }
 
+        await breathe();
         /* ---------- line striping crew ---------- */
         var painter = person(), machine = striper();
+        var machineShadow = contact(1.5, 1.8, 0, 0);
         var LINES = [-12.6, -10.2, -7.8, -5.4], Z0 = 7.8, Z1 = 2.7, GUN = 0.86 * 1.35, GUN_Z = 0.3 * 1.35, FOLLOW = 1.92;
         var painted = LINES.map(function (x) {
             var m = line(x, Z0, 0.16, 1, paintMat());
@@ -1818,6 +1874,8 @@
             machine.g.position.set(cx, 0, cz);
             machine.g.rotation.y = heading;
             machine.g.updateMatrixWorld(true);
+            machineShadow.position.set(cx, 0.053, cz);
+            machineShadow.rotation.z = heading;
             machine.wheels.forEach(function (w, i) { w.spin.rotation.z += moved / ((i < 2 ? 0.3 : 0.18) * 1.35); });
             var hands = machine.grips.map(function (v, i) { return (painter.grip || (painter.grip = [new V(), new V()]))[i].copy(v).applyMatrix4(machine.g.matrixWorld); });
             pose(painter, cx + sin * FOLLOW, cz + cos * FOLLOW, heading, dt, { hands: hands, lean: 0.14, lookDown: 0.3 });
@@ -1839,6 +1897,7 @@
             });
         }
 
+        await breathe();
         /* ---------- seal coating: the fresh coat appears exactly where the squeegee has been ---------- */
         var ZX0 = -1.7, ZW = 7.2, ZZ0 = 0, ZD = 9.2, PX = 80;
         var coatCanvas = canvas(ZW * PX, ZD * PX), coat = coatCanvas.getContext('2d');
@@ -1943,6 +2002,7 @@
         cyl(0.07, 0.07, 0.07, chrome, 0.12, 0.69, -0.08, compactor);
         [-0.24, 0.24].forEach(function (x) { rod([x, 0.25, 0.3], [x, 1.48, 1.0], 0.028, black, compactor); });
         rod([-0.3, 1.48, 1.0], [0.3, 1.48, 1.0], 0.036, rubber, compactor);
+        weld(compactor);
         var compShadow = contact(1.25, 1.35, 12.2, 6);
         var operator = person({ vest: true, hat: 0xffd21a });
         var opGrips = [new V(), new V()];
@@ -1974,6 +2034,7 @@
             vapour(patchSteam, t, 0.25, 11.0, 0.1, 5.6, 1.6, 1.2, 0.9, 1.2, 0.13);
         }
 
+        await breathe();
         /* ---------- camera and controls ---------- */
         var HOME = { yaw: 0.36, pitch: 0.53, target: new THREE.Vector3(0, -0.2, 0.3), zoom: 1 };
         var view = { yaw: HOME.yaw, pitch: HOME.pitch, target: HOME.target.clone(), zoom: 1 };
@@ -1988,6 +2049,7 @@
             camera.updateMatrixWorld();
         }
         function resize() {
+            if (stage.clientWidth === width && stage.clientHeight === height) return;
             width = stage.clientWidth; height = stage.clientHeight;
             renderer.setSize(width, height);
             stage.parentNode.classList.toggle('narrow', width < 560);
@@ -2084,71 +2146,6 @@
                 var hide = !!open;
                 s.line.style.display = s.dot.style.display = hide ? 'none' : '';
                 s.el.style.display = hide || narrow ? 'none' : '';
-                if (hide) return;
-                s.dot.setAttribute('cx', x); s.dot.setAttribute('cy', y);
-                if (narrow) { s.line.style.display = 'none'; return; }
-                var w = s.el.offsetWidth, h = s.el.offsetHeight, k = Math.min(1, width / 1200);
-                var lx = Math.max(8, Math.min(width - w - 8, x + s.off[0] * k - w / 2));
-                var ly = Math.max(8, Math.min(height - h - 8, y + s.off[1] * k - h / 2));
-                s.el.style.transform = 'translate(' + lx + 'px,' + ly + 'px)';
-                s.line.setAttribute('x1', x); s.line.setAttribute('y1', y);
-                s.line.setAttribute('x2', lx + w / 2); s.line.setAttribute('y2', ly + h / 2);
-            });
-        }
-
-        var playBtn = document.getElementById('lotPlay');
-        var playing = !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-        function playLabel() { playBtn.textContent = playing ? 'Pause' : 'Play'; }
-        playLabel();
-        playBtn.addEventListener('click', function () { playing = !playing; playLabel(); });
-
-        var clock = new THREE.Clock(), time = 0, visible = true;
-        // run the first few seconds up front so the scene opens with work already under way
-        while (time < 3.4) { time += 1 / 30; animate(time, 1 / 30); }
-        if ('IntersectionObserver' in window)
-            new IntersectionObserver(function (es) { visible = es[0].isIntersecting; }).observe(stage);
-        function update(dt) {
-            var step = playing ? dt : 0;
-            time += step;
-            animate(time, step);
-            var k = 1 - Math.pow(0.002, dt);
-            view.yaw += (goal.yaw - view.yaw) * k;
-            view.pitch += (goal.pitch - view.pitch) * k;
-            view.zoom += (goal.zoom - view.zoom) * k;
-            view.target.lerp(goal.target, k);
-            place(view.yaw, view.pitch, fit * view.zoom, view.target);
-            labels();
-        }
-        // if this device cannot keep up, draw fewer pixels
-        var slowTime = 0, drawn = 0;
-        function pace(real) {
-            if (real > 0.25) return; // the tab was in the background
-            slowTime += real;
-            if (++drawn < 90) return;
-            if (slowTime / drawn > 0.022 && sharpness > 1) {
-                sharpness = Math.max(1, sharpness * 0.8);
-                renderer.setPixelRatio(sharpness);
-                renderer.setSize(width, height);
-            }
-            slowTime = drawn = 0;
-        }
-        function frame() {
-            requestAnimationFrame(frame);
-            var real = clock.getDelta(), dt = Math.min(real, 0.05);
-            if (!visible) return;
-            update(dt);
-            if (stage.parentNode.style.visibility !== 'hidden') { renderer.render(scene, camera); pace(real); }
-        }
-        window.addEventListener('resize', resize);
-        resize();
-        // draw once while still hidden, so the first appearance during scrolling does not hitch
-        update(0);
-        renderer.render(scene, camera);
-        document.getElementById('lotLoading').hidden = true;
-        stage.classList.add('ready');
-        frame();
-    }
-})();
-    </script>
-</body>
-</html>
+                if (hide) { s.was = null; return; }
+                var at = x.toFixed(1) + ' ' + y.toFixed(1) + ' ' + width + ' ' + narrow;
+                if (at ==
