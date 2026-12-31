@@ -505,10 +505,25 @@
             .pinned .pin { justify-content: flex-start; }
             .pinned .lot-stage { height: clamp(210px, calc(100vh - 450px), 460px); height: clamp(210px, calc(100svh - 450px), 460px); }
             .lot-hint { display: none; }
-            .lot-card img { max-height: 28vh; }
-            /* the description folds away to make room for the jobsite */
-            .lot-card { position: fixed; z-index: 900; left: 8px; right: 8px; bottom: 8px; margin: 0 auto; max-height: 74vh;
-                overflow: auto; text-align: center; }
+            /* a chosen service is a compact card along the bottom; the jobsite stays in view above it */
+            .lot-card { position: fixed; z-index: 900; left: 8px; right: 8px; bottom: 8px; margin: 0 auto;
+                max-height: 40vh; max-height: 40svh; overflow: auto; text-align: center;
+                padding: 0.6rem 0.9rem 0.85rem; border-radius: 14px; border-top-width: 5px; }
+            .lot-card img { max-height: 12vh; max-height: 12svh; margin-bottom: 0.6rem; border-radius: 10px; }
+            .lot-card h3 { font-size: 1.25rem; margin-bottom: 0.3rem; }
+            .lot-card p { font-size: 0.92rem; line-height: 1.45; margin-bottom: 0.8rem; }
+            .lot-card .cta-button { font-size: 0.9rem; padding: 0.6rem 1.3rem; }
+            #lotClose { font-size: 0.85rem; margin-bottom: 0.3rem; }
+            .lot-stage { scroll-margin-top: 80px; }
+            /* split view: headline and buttons step aside, the model fills the space above the card */
+            body.lot-split .intro-main { display: none; }
+            body.lot-split .lot-wrap { transform: none !important; }
+            body.lot-split .lot-wrap .lot-chips { display: none; }
+            body.lot-split .lot-stage { height: max(180px, calc(100vh - 94px - var(--lot-card-h, 40vh)));
+                height: max(180px, calc(100svh - 94px - var(--lot-card-h, 40svh))); }
+        }
+        @media (max-width: 999px) and (max-height: 720px) {
+            .lot-card img { display: none; }
         }
         @media (max-width: 600px) {
             .lot-stage { height: 340px; }
@@ -793,7 +808,7 @@
     var spot = null, lead = hero.querySelector('.lead'), actions = hero.querySelector('.actions');
     function layout() {
         var card = document.getElementById('lotCard');
-        if (card && !card.hidden && !stacked.matches) return; // the headline is hidden behind an open card
+        if (card && !card.hidden) return; // the headline is out of the way while a card is open
         spot = {
             dy: stacked.matches ? Math.max(0, (pin.clientHeight - copy.offsetHeight) / 2 - copy.offsetTop) : 0,
             fold: stacked.matches ? lead.offsetHeight + parseFloat(getComputedStyle(lead).marginBottom) : 0,
@@ -2092,7 +2107,7 @@
         var svg = stage.querySelector('.lot-lines');
         var spots = [
             { key: 'striping', at: [-6.6, 0.1, 7.6], off: [-90, -170], focus: [-8.5, 0, 5.5] },
-            { key: 'ada', at: [-10, 0.1, -1.25], off: [-30, -150], focus: [-9.5, 0, -2.5] },
+            { key: 'ada', at: [-10, 0.1, -2.6], off: [-30, -150], focus: [-9.5, 0, -2.5] }, // middle of the stall, clear of the symbol
             { key: 'seal', at: [2, 0.1, 5], off: [-60, 125], focus: [2, 0, 3.5] },
             { key: 'patch', at: [11.2, 0.1, 5.6], off: [30, 115], focus: [11, 0, 4] }
         ];
@@ -2128,7 +2143,34 @@
             });
             card.querySelectorAll('[data-card]').forEach(function (c) { c.hidden = c.dataset.card !== key; });
             card.hidden = !key;
+            splitView(!!key);
+            if (key) centerOnModel();
+            else if (stacked.matches) window.dispatchEvent(new Event('resize')); // let the page re-measure its opening layout
         }
+        // phones and tablets: model on top, compact card below, no scrolling around to find either
+        var heroEl = document.getElementById('home');
+        function splitView(on) {
+            var split = on && stacked.matches;
+            document.body.classList.toggle('lot-split', split);
+            if (split) document.documentElement.style.setProperty('--lot-card-h', (card.offsetHeight + 16) + 'px');
+            resize(); // the stage changed height
+        }
+        function centerOnModel() {
+            if (!stacked.matches) return;
+            var smooth = window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth';
+            if (heroEl.classList.contains('pinned')) {
+                var room = heroEl.offsetHeight - heroEl.querySelector('.pin').offsetHeight;
+                var top = heroEl.getBoundingClientRect().top;
+                if (room > 0 && (70 - top) / room < 0.8)
+                    window.scrollTo({ top: window.scrollY + top - 70 + room * 0.85, behavior: smooth });
+            } else {
+                stage.scrollIntoView({ behavior: smooth, block: 'start' });
+            }
+        }
+        if (stacked.addEventListener) stacked.addEventListener('change', function () { splitView(!!open); });
+        window.addEventListener('resize', function () {
+            if (open && stacked.matches) document.documentElement.style.setProperty('--lot-card-h', (card.offsetHeight + 16) + 'px');
+        });
         stage.parentNode.querySelectorAll('[data-key]').forEach(function (b) {
             b.addEventListener('click', function () {
                 show(open === b.dataset.key ? null : b.dataset.key);
